@@ -8,18 +8,13 @@ NC='\033[0m'
 
 JAVA_FLAGS="-Xms128M -XX:MaxRAMPercentage=85.0 -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 -Dusing.aikars.flags=https://mcflags.emc.gs -Daikars.new.flags=true -Dterminal.jline=false -Dterminal.ansi=true"
 
-# Override variables (from Pterodactyl Startup tab)
 if [ -n "${SERVER_TYPE_OVERRIDE}" ] && [ "${SERVER_TYPE_OVERRIDE}" != "0" ] && [ "${SERVER_TYPE_OVERRIDE}" != "menu" ] && [ ! -f server.conf ]; then
     SERVER_TYPE="${SERVER_TYPE_OVERRIDE}"
     MC_VERSION="${MC_VERSION:-latest}"
-    cat << EOF > server.conf
-SERVER_TYPE="${SERVER_TYPE}"
-MC_VERSION="${MC_VERSION}"
-EOF
-    echo -e "${YELLOW}Using override settings: Type=${SERVER_TYPE}, Version=${MC_VERSION}${NC}"
+    printf 'SERVER_TYPE="%s"\nMC_VERSION="%s"\n' "${SERVER_TYPE}" "${MC_VERSION}" > server.conf
+    echo -e "${YELLOW}Using override: Type=${SERVER_TYPE}, Version=${MC_VERSION}${NC}"
 fi
 
-# Interactive menu on first start
 if [ ! -f server.conf ]; then
     echo -e "${GREEN}=================================================${NC}"
     echo -e "${GREEN}       UNIVERSAL MINECRAFT SERVER SETUP          ${NC}"
@@ -40,7 +35,7 @@ if [ ! -f server.conf ]; then
     echo -n "Select server type [1-12] (default 2): "
     read -r -t 300 choice
     choice=$(echo "$choice" | tr -d '\r\n ')
-    if [ -z "$choice" ]; then choice="2"; fi
+    [ -z "$choice" ] && choice="2"
     case "$choice" in
         1) SERVER_TYPE="1"; SERVER_NAME="Vanilla" ;;
         2) SERVER_TYPE="2"; SERVER_NAME="Paper" ;;
@@ -54,59 +49,53 @@ if [ ! -f server.conf ]; then
         10) SERVER_TYPE="10"; SERVER_NAME="Vanilla Bedrock" ;;
         11) SERVER_TYPE="11"; SERVER_NAME="PocketMineMP" ;;
         12) SERVER_TYPE="12"; SERVER_NAME="PowerNukkitX" ;;
-        *) echo -e "${RED}Invalid choice, defaulting to Paper.${NC}"; SERVER_TYPE="2"; SERVER_NAME="Paper" ;;
+        *) SERVER_TYPE="2"; SERVER_NAME="Paper" ;;
     esac
-    echo -n "Enter version (press Enter for latest): "
+    echo -n "Enter version (Enter for latest): "
     read -r -t 60 mc_ver_in
     mc_ver_in=$(echo "$mc_ver_in" | tr -d '\r\n ')
-    if [ -z "$mc_ver_in" ]; then mc_ver_in="latest"; fi
+    [ -z "$mc_ver_in" ] && mc_ver_in="latest"
     MC_VERSION="$mc_ver_in"
-    cat << EOF > server.conf
-SERVER_TYPE="${SERVER_TYPE}"
-SERVER_NAME="${SERVER_NAME}"
-MC_VERSION="${MC_VERSION}"
-EOF
-    echo -e "${GREEN}Saved: ${SERVER_NAME} (${MC_VERSION})${NC}"
+    printf 'SERVER_TYPE="%s"\nSERVER_NAME="%s"\nMC_VERSION="%s"\n' "${SERVER_TYPE}" "${SERVER_NAME}" "${MC_VERSION}" > server.conf
 else
     source ./server.conf
-    echo -e "${GREEN}Loaded saved config: Type=${SERVER_TYPE} (${SERVER_NAME:-}), Version=${MC_VERSION}${NC}"
 fi
 
 MARKER=".installed_${SERVER_TYPE}_${MC_VERSION}"
 
-install_type() {
+if [ ! -f "$MARKER" ]; then
     echo -e "${YELLOW}Installing type ${SERVER_TYPE} version ${MC_VERSION}...${NC}"
     case "${SERVER_TYPE}" in
         1)
             MANIFEST=$(curl -s https://piston-meta.mojang.com/mc/game/version_manifest_v2.json)
-            if [ "$MC_VERSION" = "latest" ]; then MC_VERSION=$(echo "$MANIFEST" | jq -r '.latest.release'); fi
+            [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(echo "$MANIFEST" | jq -r '.latest.release')
             URL=$(echo "$MANIFEST" | jq -r --arg v "$MC_VERSION" '.versions[] | select(.id==$v) | .url')
             DL=$(curl -s "$URL" | jq -r '.downloads.server.url')
             curl -sSL -o server.jar "$DL"
             ;;
         2)
-            if [ "$MC_VERSION" = "latest" ]; then MC_VERSION=$(curl -s https://api.papermc.io/v2/projects/paper | jq -r '.versions[-1]'); fi
+            [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://api.papermc.io/v2/projects/paper | jq -r '.versions[-1]')
             BUILD=$(curl -s "https://api.papermc.io/v2/projects/paper/versions/$MC_VERSION" | jq -r '.builds[-1]')
             JAR=$(curl -s "https://api.papermc.io/v2/projects/paper/versions/$MC_VERSION/builds/$BUILD" | jq -r '.downloads.application.name')
             curl -sSL -o server.jar "https://api.papermc.io/v2/projects/paper/versions/$MC_VERSION/builds/$BUILD/downloads/$JAR"
             ;;
         3)
-            if [ "$MC_VERSION" = "latest" ]; then MC_VERSION=$(curl -s https://api.purpurmc.org/v2/purpur | jq -r '.versions[-1]'); fi
+            [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://api.purpurmc.org/v2/purpur | jq -r '.versions[-1]')
             curl -sSL -o server.jar "https://api.purpurmc.org/v2/purpur/$MC_VERSION/latest/download"
             ;;
         4)
-            if [ "$MC_VERSION" = "latest" ]; then MC_VERSION=$(curl -s https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | jq -r '.latest.release'); fi
+            [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | jq -r '.latest.release')
             curl -sSL -f -o server.jar "https://download.getbukkit.org/spigot/spigot-$MC_VERSION.jar" || curl -sSL -f -o server.jar "https://cdn.getbukkit.org/spigot/spigot-$MC_VERSION.jar"
             ;;
         5)
-            if [ "$MC_VERSION" = "latest" ]; then MC_VERSION=$(curl -s https://meta.fabricmc.net/v2/versions/game | jq -r '.[] | select(.stable==true) | .version' | head -n1); fi
+            [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://meta.fabricmc.net/v2/versions/game | jq -r '.[] | select(.stable==true) | .version' | head -n1)
             LOADER=$(curl -s https://meta.fabricmc.net/v2/versions/loader | jq -r '.[0].version')
             INSTALLER=$(curl -s https://meta.fabricmc.net/v2/versions/installer | jq -r '.[0].version')
             curl -sSL -o server.jar "https://meta.fabricmc.net/v2/versions/loader/$MC_VERSION/$LOADER/$INSTALLER/server/jar"
             ;;
         6)
             PROMOS=$(curl -s https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json)
-            if [ "$MC_VERSION" = "latest" ]; then MC_VERSION=$(echo "$PROMOS" | jq -r '.promos | keys[]' | grep -- '-recommended$' | sed 's/-recommended//' | sort -V | tail -n1); fi
+            [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(echo "$PROMOS" | jq -r '.promos | keys[]' | grep -- '-recommended$' | sed 's/-recommended//' | sort -V | tail -n1)
             FORGE_VER=$(echo "$PROMOS" | jq -r --arg v "$MC_VERSION" '.promos["\($v)-recommended"] // .promos["\($v)-latest"]')
             curl -sSL -o forge-installer.jar "https://maven.minecraftforge.net/net/minecraftforge/forge/${MC_VERSION}-${FORGE_VER}/forge-${MC_VERSION}-${FORGE_VER}-installer.jar"
             java -jar forge-installer.jar --installServer
@@ -124,12 +113,12 @@ install_type() {
             java -jar neoforge-installer.jar --installServer
             ;;
         8)
-            if [ "$MC_VERSION" = "latest" ]; then MC_VERSION=$(curl -s https://mohistmc.com/api/v2/projects/mohist | jq -r '.versions[-1]'); fi
+            [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://mohistmc.com/api/v2/projects/mohist | jq -r '.versions[-1]')
             BUILD=$(curl -s "https://mohistmc.com/api/v2/projects/mohist/${MC_VERSION}/builds" | jq -r '.builds[-1].id')
             curl -sSL -o server.jar "https://mohistmc.com/api/v2/projects/mohist/${MC_VERSION}/builds/${BUILD}/download"
             ;;
         9)
-            if [ "$MC_VERSION" = "latest" ]; then MC_VERSION=$(curl -s https://meta.quiltmc.org/v3/versions/game | jq -r '.[] | select(.stable==true) | .version' | head -n1); fi
+            [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://meta.quiltmc.org/v3/versions/game | jq -r '.[] | select(.stable==true) | .version' | head -n1)
             QLOADER=$(curl -s https://meta.quiltmc.org/v3/versions/loader | jq -r '.[0].version')
             QINST=$(curl -s https://meta.quiltmc.org/v3/versions/installer | jq -r '.[0].version')
             curl -sSL -o quilt-installer.jar "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-installer/${QINST}/quilt-installer-${QINST}.jar"
@@ -144,7 +133,6 @@ install_type() {
             curl -sSL -o bedrock.zip "$BDS_URL"
             unzip -o bedrock.zip
             chmod +x bedrock_server
-            echo "eula=true" > eula.txt
             ;;
         11)
             PMMP_URL=$(curl -s https://api.github.com/repos/pmmp/PocketMine-MP/releases/latest | jq -r '.assets[] | select(.name=="PocketMine-MP.phar") | .browser_download_url' | head -n1)
@@ -158,38 +146,17 @@ install_type() {
             curl -sSL -o server.jar "$PNX_URL"
             ;;
     esac
-    echo "eula=true" > eula.txt
+    printf 'eula=true\n' > eula.txt
     touch ".installed_${SERVER_TYPE}_${MC_VERSION}"
-}
-
-if [ ! -f "$MARKER" ]; then
-    install_type
-else
-    echo -e "${GREEN}Already installed marker found: $MARKER${NC}"
 fi
 
 echo -e "${GREEN}Done (Startup)! For help, type 'help'${NC}"
 
 case "${SERVER_TYPE}" in
-    1|2|3|4|5|8|12)
-        exec java $JAVA_FLAGS -jar server.jar nogui
-        ;;
-    6)
-        if [ -f run.sh ]; then echo "$JAVA_FLAGS" > user_jvm_args.txt; exec bash run.sh nogui; else FJAR=$(ls forge-*.jar | head -n1); exec java $JAVA_FLAGS -jar "$FJAR" nogui; fi
-        ;;
-    7)
-        echo "$JAVA_FLAGS" > user_jvm_args.txt
-        exec bash run.sh nogui
-        ;;
-    9)
-        exec java $JAVA_FLAGS -jar quilt-server-launch.jar nogui
-        ;;
-    10)
-        exec env LD_LIBRARY_PATH=. ./bedrock_server
-        ;;
-    11)
-        PHP_BIN=$(find php-bin -name php -type f | head -n1)
-        chmod +x "$PHP_BIN"
-        exec "$PHP_BIN" PocketMine-MP.phar
-        ;;
+    1|2|3|4|5|8|12) exec java $JAVA_FLAGS -jar server.jar nogui ;;
+    6) if [ -f run.sh ]; then printf '%s\n' "$JAVA_FLAGS" > user_jvm_args.txt; exec bash run.sh nogui; else FJAR=$(ls forge-*.jar | head -n1); exec java $JAVA_FLAGS -jar "$FJAR" nogui; fi ;;
+    7) printf '%s\n' "$JAVA_FLAGS" > user_jvm_args.txt; exec bash run.sh nogui ;;
+    9) exec java $JAVA_FLAGS -jar quilt-server-launch.jar nogui ;;
+    10) exec env LD_LIBRARY_PATH=. ./bedrock_server ;;
+    11) PHP_BIN=$(find php-bin -name php -type f | head -n1); chmod +x "$PHP_BIN"; exec "$PHP_BIN" PocketMine-MP.phar ;;
 esac
