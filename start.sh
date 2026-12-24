@@ -4,10 +4,32 @@ cd /home/container || exit 1
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 RED='\033[0;31m'
+CYAN='\033[0;36m'
 NC='\033[0m'
 
 JAVA_FLAGS="-Xms128M -XX:MaxRAMPercentage=85.0 -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 -Dusing.aikars.flags=https://mcflags.emc.gs -Daikars.new.flags=true -Dterminal.jline=false -Dterminal.ansi=true"
 
+# Status / Progress Bar Function
+status_bar() {
+    local percent=$1
+    local label=$2
+    local width=30
+    local filled=$(( percent * width / 100 ))
+    local empty=$(( width - filled ))
+    local bar=""
+    for ((i=0; i<filled; i++)); do bar+="#"; done
+    for ((i=0; i<empty; i++)); do bar+="-"; done
+    echo -e "${CYAN}[${bar}]${NC} ${YELLOW}${percent}%${NC} | ${label}"
+}
+
+download_file() {
+    local url=$1
+    local out=$2
+    echo -e "${YELLOW}Downloading: ${out}${NC}"
+    curl -L --progress-bar -o "$out" "$url"
+}
+
+# Override check
 if [ -n "${SERVER_TYPE_OVERRIDE}" ] && [ "${SERVER_TYPE_OVERRIDE}" != "0" ] && [ "${SERVER_TYPE_OVERRIDE}" != "menu" ] && [ ! -f server.conf ]; then
     SERVER_TYPE="${SERVER_TYPE_OVERRIDE}"
     MC_VERSION="${MC_VERSION:-latest}"
@@ -15,6 +37,7 @@ if [ -n "${SERVER_TYPE_OVERRIDE}" ] && [ "${SERVER_TYPE_OVERRIDE}" != "0" ] && [
     echo -e "${YELLOW}Using override: Type=${SERVER_TYPE}, Version=${MC_VERSION}${NC}"
 fi
 
+# Interactive Menu
 if [ ! -f server.conf ]; then
     echo -e "${GREEN}=================================================${NC}"
     echo -e "${GREEN}       UNIVERSAL MINECRAFT SERVER SETUP          ${NC}"
@@ -51,56 +74,79 @@ if [ ! -f server.conf ]; then
         12) SERVER_TYPE="12"; SERVER_NAME="PowerNukkitX" ;;
         *) SERVER_TYPE="2"; SERVER_NAME="Paper" ;;
     esac
+
     echo -n "Enter version (Enter for latest): "
     read -r -t 60 mc_ver_in
     mc_ver_in=$(echo "$mc_ver_in" | tr -d '\r\n ')
     [ -z "$mc_ver_in" ] && mc_ver_in="latest"
     MC_VERSION="$mc_ver_in"
+
     printf 'SERVER_TYPE="%s"\nSERVER_NAME="%s"\nMC_VERSION="%s"\n' "${SERVER_TYPE}" "${SERVER_NAME}" "${MC_VERSION}" > server.conf
+    echo -e "${GREEN}Saved: ${SERVER_NAME} (${MC_VERSION})${NC}"
 else
     source ./server.conf
+    echo -e "${GREEN}Loaded config: ${SERVER_NAME:-Type $SERVER_TYPE} (${MC_VERSION})${NC}"
 fi
 
+# Use real version in marker to avoid reinstall loop
 MARKER=".installed_${SERVER_TYPE}_${MC_VERSION}"
 
 if [ ! -f "$MARKER" ]; then
-    echo -e "${YELLOW}Installing type ${SERVER_TYPE} version ${MC_VERSION}...${NC}"
+    echo -e "${CYAN}=================================================${NC}"
+    status_bar 10 "Preparing installation for ${SERVER_NAME:-Type $SERVER_TYPE}..."
+    echo -e "${CYAN}=================================================${NC}"
+
     case "${SERVER_TYPE}" in
         1)
+            status_bar 30 "Fetching Vanilla manifest..."
             MANIFEST=$(curl -s https://piston-meta.mojang.com/mc/game/version_manifest_v2.json)
             [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(echo "$MANIFEST" | jq -r '.latest.release')
             URL=$(echo "$MANIFEST" | jq -r --arg v "$MC_VERSION" '.versions[] | select(.id==$v) | .url')
             DL=$(curl -s "$URL" | jq -r '.downloads.server.url')
-            curl -sSL -o server.jar "$DL"
+            status_bar 50 "Downloading Vanilla ${MC_VERSION}..."
+            download_file "$DL" "server.jar"
             ;;
         2)
+            status_bar 30 "Fetching Paper version..."
             [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://api.papermc.io/v2/projects/paper | jq -r '.versions[-1]')
             BUILD=$(curl -s "https://api.papermc.io/v2/projects/paper/versions/$MC_VERSION" | jq -r '.builds[-1]')
             JAR=$(curl -s "https://api.papermc.io/v2/projects/paper/versions/$MC_VERSION/builds/$BUILD" | jq -r '.downloads.application.name')
-            curl -sSL -o server.jar "https://api.papermc.io/v2/projects/paper/versions/$MC_VERSION/builds/$BUILD/downloads/$JAR"
+            status_bar 50 "Downloading Paper ${MC_VERSION} build ${BUILD}..."
+            download_file "https://api.papermc.io/v2/projects/paper/versions/$MC_VERSION/builds/$BUILD/downloads/$JAR" "server.jar"
             ;;
         3)
+            status_bar 30 "Fetching Purpur version..."
             [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://api.purpurmc.org/v2/purpur | jq -r '.versions[-1]')
-            curl -sSL -o server.jar "https://api.purpurmc.org/v2/purpur/$MC_VERSION/latest/download"
+            status_bar 50 "Downloading Purpur ${MC_VERSION}..."
+            download_file "https://api.purpurmc.org/v2/purpur/$MC_VERSION/latest/download" "server.jar"
             ;;
         4)
+            status_bar 30 "Fetching Spigot version..."
             [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | jq -r '.latest.release')
-            curl -sSL -f -o server.jar "https://download.getbukkit.org/spigot/spigot-$MC_VERSION.jar" || curl -sSL -f -o server.jar "https://cdn.getbukkit.org/spigot/spigot-$MC_VERSION.jar"
+            status_bar 50 "Downloading Spigot ${MC_VERSION}..."
+            download_file "https://download.getbukkit.org/spigot/spigot-$MC_VERSION.jar" "server.jar" || \
+            download_file "https://cdn.getbukkit.org/spigot/spigot-$MC_VERSION.jar" "server.jar"
             ;;
         5)
+            status_bar 30 "Fetching Fabric version..."
             [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://meta.fabricmc.net/v2/versions/game | jq -r '.[] | select(.stable==true) | .version' | head -n1)
             LOADER=$(curl -s https://meta.fabricmc.net/v2/versions/loader | jq -r '.[0].version')
             INSTALLER=$(curl -s https://meta.fabricmc.net/v2/versions/installer | jq -r '.[0].version')
-            curl -sSL -o server.jar "https://meta.fabricmc.net/v2/versions/loader/$MC_VERSION/$LOADER/$INSTALLER/server/jar"
+            status_bar 50 "Downloading Fabric ${MC_VERSION}..."
+            download_file "https://meta.fabricmc.net/v2/versions/loader/$MC_VERSION/$LOADER/$INSTALLER/server/jar" "server.jar"
             ;;
         6)
+            status_bar 30 "Fetching Forge version..."
             PROMOS=$(curl -s https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json)
             [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(echo "$PROMOS" | jq -r '.promos | keys[]' | grep -- '-recommended$' | sed 's/-recommended//' | sort -V | tail -n1)
             FORGE_VER=$(echo "$PROMOS" | jq -r --arg v "$MC_VERSION" '.promos["\($v)-recommended"] // .promos["\($v)-latest"]')
-            curl -sSL -o forge-installer.jar "https://maven.minecraftforge.net/net/minecraftforge/forge/${MC_VERSION}-${FORGE_VER}/forge-${MC_VERSION}-${FORGE_VER}-installer.jar"
+            status_bar 50 "Downloading Forge ${MC_VERSION}-${FORGE_VER} installer..."
+            download_file "https://maven.minecraftforge.net/net/minecraftforge/forge/${MC_VERSION}-${FORGE_VER}/forge-${MC_VERSION}-${FORGE_VER}-installer.jar" "forge-installer.jar"
+            status_bar 75 "Running Forge Server Installer (may take few minutes)..."
             java -jar forge-installer.jar --installServer
             ;;
         7)
+            status_bar 30 "Fetching NeoForge version..."
             META=$(curl -s https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml)
             if [ "$MC_VERSION" = "latest" ]; then
                 NEO_VER=$(echo "$META" | grep -oP '(?<=<latest>)[^<]+')
@@ -109,45 +155,68 @@ if [ ! -f "$MARKER" ]; then
                 PREFIX="${MC_VERSION#1.}"
                 NEO_VER=$(echo "$META" | grep -oP "(?<=<version>)${PREFIX}\.[^<]+" | tail -n1)
             fi
-            curl -sSL -o neoforge-installer.jar "https://maven.neoforged.net/releases/net/neoforged/neoforge/${NEO_VER}/neoforge-${NEO_VER}-installer.jar"
+            status_bar 50 "Downloading NeoForge ${NEO_VER} installer..."
+            download_file "https://maven.neoforged.net/releases/net/neoforged/neoforge/${NEO_VER}/neoforge-${NEO_VER}-installer.jar" "neoforge-installer.jar"
+            status_bar 75 "Running NeoForge Server Installer..."
             java -jar neoforge-installer.jar --installServer
             ;;
         8)
+            status_bar 30 "Fetching MohistMC version..."
             [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://mohistmc.com/api/v2/projects/mohist | jq -r '.versions[-1]')
             BUILD=$(curl -s "https://mohistmc.com/api/v2/projects/mohist/${MC_VERSION}/builds" | jq -r '.builds[-1].id')
-            curl -sSL -o server.jar "https://mohistmc.com/api/v2/projects/mohist/${MC_VERSION}/builds/${BUILD}/download"
+            status_bar 50 "Downloading MohistMC ${MC_VERSION} build ${BUILD}..."
+            download_file "https://mohistmc.com/api/v2/projects/mohist/${MC_VERSION}/builds/${BUILD}/download" "server.jar"
             ;;
         9)
+            status_bar 30 "Fetching Quilt version..."
             [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://meta.quiltmc.org/v3/versions/game | jq -r '.[] | select(.stable==true) | .version' | head -n1)
             QLOADER=$(curl -s https://meta.quiltmc.org/v3/versions/loader | jq -r '.[0].version')
             QINST=$(curl -s https://meta.quiltmc.org/v3/versions/installer | jq -r '.[0].version')
-            curl -sSL -o quilt-installer.jar "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-installer/${QINST}/quilt-installer-${QINST}.jar"
+            status_bar 50 "Downloading Quilt installer..."
+            download_file "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-installer/${QINST}/quilt-installer-${QINST}.jar" "quilt-installer.jar"
+            status_bar 75 "Installing Quilt server ${MC_VERSION}..."
             java -jar quilt-installer.jar install server "${MC_VERSION}" "${QLOADER}" --install-dir=. --download-server
             ;;
         10)
+            status_bar 30 "Resolving Bedrock Dedicated Server download..."
             if [ "$MC_VERSION" = "latest" ]; then
                 BDS_URL=$(curl -s https://www.minecraft.net/en-us/download/server/bedrock | grep -oP 'https://www\.minecraft\.net/bedrockdedicatedserver/bin-linux/bedrock-server-[0-9.]+\.zip' | head -n1)
             else
                 BDS_URL="https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-${MC_VERSION}.zip"
             fi
-            curl -sSL -o bedrock.zip "$BDS_URL"
-            unzip -o bedrock.zip
+            status_bar 50 "Downloading Vanilla Bedrock server..."
+            download_file "$BDS_URL" "bedrock.zip"
+            status_bar 80 "Extracting Bedrock server files..."
+            unzip -o bedrock.zip >/dev/null
             chmod +x bedrock_server
             ;;
         11)
+            status_bar 30 "Fetching PocketMine-MP release..."
             PMMP_URL=$(curl -s https://api.github.com/repos/pmmp/PocketMine-MP/releases/latest | jq -r '.assets[] | select(.name=="PocketMine-MP.phar") | .browser_download_url' | head -n1)
-            curl -sSL -o PocketMine-MP.phar "$PMMP_URL"
-            curl -sSL -o php-bin.tar.gz "https://github.com/pmmp/PHP-Binaries/releases/latest/download/PHP-Linux-x86_64-PM5.tar.gz"
+            status_bar 50 "Downloading PocketMine-MP.phar..."
+            download_file "$PMMP_URL" "PocketMine-MP.phar"
+            status_bar 70 "Downloading PHP binaries..."
+            download_file "https://github.com/pmmp/PHP-Binaries/releases/latest/download/PHP-Linux-x86_64-PM5.tar.gz" "php-bin.tar.gz"
+            status_bar 85 "Extracting PHP binaries..."
             mkdir -p php-bin
             tar -xzf php-bin.tar.gz -C php-bin --strip-components=1
             ;;
         12)
+            status_bar 30 "Fetching PowerNukkitX release..."
             PNX_URL=$(curl -s https://api.github.com/repos/PowerNukkitX/PowerNukkitX/releases/latest | jq -r '.assets[] | select(.name | endswith(".jar")) | .browser_download_url' | head -n1)
-            curl -sSL -o server.jar "$PNX_URL"
+            status_bar 50 "Downloading PowerNukkitX..."
+            download_file "$PNX_URL" "server.jar"
             ;;
     esac
+
     printf 'eula=true\n' > eula.txt
+    # Update server.conf with resolved MC_VERSION to prevent re-downloading
+    printf 'SERVER_TYPE="%s"\nSERVER_NAME="%s"\nMC_VERSION="%s"\n' "${SERVER_TYPE}" "${SERVER_NAME:-Type_${SERVER_TYPE}}" "${MC_VERSION}" > server.conf
     touch ".installed_${SERVER_TYPE}_${MC_VERSION}"
+    status_bar 100 "Installation complete! Starting server..."
+    echo -e "${CYAN}=================================================${NC}"
+else
+    status_bar 100 "Server files already installed (${SERVER_NAME:-Type $SERVER_TYPE} ${MC_VERSION})"
 fi
 
 echo -e "${GREEN}Done (Startup)! For help, type 'help'${NC}"
