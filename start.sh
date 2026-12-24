@@ -9,7 +9,6 @@ NC='\033[0m'
 
 JAVA_FLAGS="-Xms128M -XX:MaxRAMPercentage=85.0 -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 -Dusing.aikars.flags=https://mcflags.emc.gs -Daikars.new.flags=true -Dterminal.jline=false -Dterminal.ansi=true"
 
-# Status / Progress Bar Function
 status_bar() {
     local percent=$1
     local label=$2
@@ -29,7 +28,6 @@ download_file() {
     curl -L --progress-bar -o "$out" "$url"
 }
 
-# Override check
 if [ -n "${SERVER_TYPE_OVERRIDE}" ] && [ "${SERVER_TYPE_OVERRIDE}" != "0" ] && [ "${SERVER_TYPE_OVERRIDE}" != "menu" ] && [ ! -f server.conf ]; then
     SERVER_TYPE="${SERVER_TYPE_OVERRIDE}"
     MC_VERSION="${MC_VERSION:-latest}"
@@ -37,7 +35,6 @@ if [ -n "${SERVER_TYPE_OVERRIDE}" ] && [ "${SERVER_TYPE_OVERRIDE}" != "0" ] && [
     echo -e "${YELLOW}Using override: Type=${SERVER_TYPE}, Version=${MC_VERSION}${NC}"
 fi
 
-# Interactive Menu
 if [ ! -f server.conf ]; then
     echo -e "${GREEN}=================================================${NC}"
     echo -e "${GREEN}       UNIVERSAL MINECRAFT SERVER SETUP          ${NC}"
@@ -55,8 +52,8 @@ if [ ! -f server.conf ]; then
     echo "11. PocketMineMP"
     echo "12. PowerNukkitX"
     echo -e "${GREEN}=================================================${NC}"
-    echo -n "Select server type [1-12] (default 2): "
-    read -r -t 300 choice
+    echo "Select server type [1-12] (default 2):"
+    read -r choice
     choice=$(echo "$choice" | tr -d '\r\n ')
     [ -z "$choice" ] && choice="2"
     case "$choice" in
@@ -75,8 +72,8 @@ if [ ! -f server.conf ]; then
         *) SERVER_TYPE="2"; SERVER_NAME="Paper" ;;
     esac
 
-    echo -n "Enter version (Enter for latest): "
-    read -r -t 60 mc_ver_in
+    echo "Enter version (press Enter for latest, e.g. 1.21.1):"
+    read -r mc_ver_in
     mc_ver_in=$(echo "$mc_ver_in" | tr -d '\r\n ')
     [ -z "$mc_ver_in" ] && mc_ver_in="latest"
     MC_VERSION="$mc_ver_in"
@@ -88,7 +85,6 @@ else
     echo -e "${GREEN}Loaded config: ${SERVER_NAME:-Type $SERVER_TYPE} (${MC_VERSION})${NC}"
 fi
 
-# Use real version in marker to avoid reinstall loop
 MARKER=".installed_${SERVER_TYPE}_${MC_VERSION}"
 
 if [ ! -f "$MARKER" ]; then
@@ -210,7 +206,6 @@ if [ ! -f "$MARKER" ]; then
     esac
 
     printf 'eula=true\n' > eula.txt
-    # Update server.conf with resolved MC_VERSION to prevent re-downloading
     printf 'SERVER_TYPE="%s"\nSERVER_NAME="%s"\nMC_VERSION="%s"\n' "${SERVER_TYPE}" "${SERVER_NAME:-Type_${SERVER_TYPE}}" "${MC_VERSION}" > server.conf
     touch ".installed_${SERVER_TYPE}_${MC_VERSION}"
     status_bar 100 "Installation complete! Starting server..."
