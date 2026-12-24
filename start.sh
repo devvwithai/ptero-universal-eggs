@@ -25,9 +25,55 @@ download_file() {
     local url=$1
     local out=$2
     echo -e "${YELLOW}Downloading: ${out}${NC}"
-    curl -L --progress-bar -o "$out" "$url"
+    curl -L --progress-bar -A "Pterodactyl-UniversalEgg/1.0" -o "$out" "$url"
+    if [ ! -s "$out" ]; then
+        echo -e "${RED}ERROR: Downloaded file is empty or missing (${out}).${NC}"
+        return 1
+    fi
+    return 0
 }
 
+fetch_paper_project() {
+    local project=$1
+    local version=$2
+    local ua="Pterodactyl-UniversalEgg/1.0"
+    local api_v3="https://fill.papermc.io/v3/projects/${project}"
+
+    if [ "$version" = "latest" ] || [ -z "$version" ]; then
+        version=$(curl -sS -A "$ua" "$api_v3" | jq -r '.versions | to_entries | sort_by(.key) | reverse | .[0].value | sort | reverse | .[0] // empty')
+    fi
+
+    local builds_json
+    builds_json=$(curl -sS -A "$ua" "${api_v3}/versions/${version}/builds")
+    local build_id
+    build_id=$(echo "$builds_json" | jq -r '.[0].id // empty')
+    local dl_url
+    dl_url=$(echo "$builds_json" | jq -r '.[0].downloads | to_entries[0].value.url // empty')
+
+    # Fallback to v2 if v3 fails
+    if [ -z "$build_id" ] || [ "$build_id" = "null" ]; then
+        local api_v2="https://api.papermc.io/v2/projects/${project}"
+        if [ "$version" = "latest" ] || [ -z "$version" ]; then
+            version=$(curl -sS -A "$ua" "$api_v2" | jq -r '.versions[-1] // empty')
+        fi
+        local b2
+        b2=$(curl -sS -A "$ua" "${api_v2}/versions/${version}" | jq -r '.builds[-1] // empty')
+        local jar_name
+        jar_name=$(curl -sS -A "$ua" "${api_v2}/versions/${version}/builds/${b2}" | jq -r '.downloads.application.name // empty')
+        if [ -n "$b2" ] && [ "$b2" != "null" ] && [ -n "$jar_name" ]; then
+            build_id="$b2"
+            dl_url="${api_v2}/versions/${version}/builds/${b2}/downloads/${jar_name}"
+        fi
+    fi
+
+    if [ -z "$dl_url" ] && [ -n "$build_id" ] && [ "$build_id" != "null" ]; then
+        dl_url="https://fill.papermc.io/v3/projects/${project}/versions/${version}/builds/${build_id}/downloads/${project}-${version}-${build_id}.jar"
+    fi
+
+    echo "${version}|${build_id}|${dl_url}"
+}
+
+# Override check
 if [ -n "${SERVER_TYPE_OVERRIDE}" ] && [ "${SERVER_TYPE_OVERRIDE}" != "0" ] && [ "${SERVER_TYPE_OVERRIDE}" != "menu" ] && [ ! -f server.conf ]; then
     SERVER_TYPE="${SERVER_TYPE_OVERRIDE}"
     MC_VERSION="${MC_VERSION:-latest}"
@@ -35,6 +81,7 @@ if [ -n "${SERVER_TYPE_OVERRIDE}" ] && [ "${SERVER_TYPE_OVERRIDE}" != "0" ] && [
     echo -e "${YELLOW}Using override: Type=${SERVER_TYPE}, Version=${MC_VERSION}${NC}"
 fi
 
+# Interactive Menu
 if [ ! -f server.conf ]; then
     echo -e "${GREEN}=================================================${NC}"
     echo -e "${GREEN}       UNIVERSAL MINECRAFT SERVER SETUP          ${NC}"
@@ -104,24 +151,26 @@ if [ ! -f "$MARKER" ]; then
             ;;
         2)
             status_bar 30 "Fetching Paper version..."
-            [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://api.papermc.io/v2/projects/paper | jq -r '.versions[-1]')
-            BUILD=$(curl -s "https://api.papermc.io/v2/projects/paper/versions/$MC_VERSION" | jq -r '.builds[-1]')
-            JAR=$(curl -s "https://api.papermc.io/v2/projects/paper/versions/$MC_VERSION/builds/$BUILD" | jq -r '.downloads.application.name')
+            IFS='|' read -r MC_VERSION BUILD DL_URL <<< "$(fetch_paper_project paper "$MC_VERSION")"
+            if [ -z "$DL_URL" ] || [ "$BUILD" = "null" ]; then
+                echo -e "${RED}ERROR: Could not resolve Paper build for ${MC_VERSION}.${NC}"
+                exit 1
+            fi
             status_bar 50 "Downloading Paper ${MC_VERSION} build ${BUILD}..."
-            download_file "https://api.papermc.io/v2/projects/paper/versions/$MC_VERSION/builds/$BUILD/downloads/$JAR" "server.jar"
+            download_file "$DL_URL" "server.jar"
             ;;
         3)
             status_bar 30 "Fetching Purpur version..."
             [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://api.purpurmc.org/v2/purpur | jq -r '.versions[-1]')
             status_bar 50 "Downloading Purpur ${MC_VERSION}..."
-            download_file "https://api.purpurmc.org/v2/purpur/$MC_VERSION/latest/download" "server.jar"
+            download_file "https://api.purpurmc.org/v2/purpur/${MC_VERSION}/latest/download" "server.jar"
             ;;
         4)
             status_bar 30 "Fetching Spigot version..."
             [ "$MC_VERSION" = "latest" ] && MC_VERSION=$(curl -s https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | jq -r '.latest.release')
             status_bar 50 "Downloading Spigot ${MC_VERSION}..."
-            download_file "https://download.getbukkit.org/spigot/spigot-$MC_VERSION.jar" "server.jar" || \
-            download_file "https://cdn.getbukkit.org/spigot/spigot-$MC_VERSION.jar" "server.jar"
+            download_file "https://download.getbukkit.org/spigot/spigot-${MC_VERSION}.jar" "server.jar" || \
+            download_file "https://cdn.getbukkit.org/spigot/spigot-${MC_VERSION}.jar" "server.jar"
             ;;
         5)
             status_bar 30 "Fetching Fabric version..."
@@ -129,7 +178,7 @@ if [ ! -f "$MARKER" ]; then
             LOADER=$(curl -s https://meta.fabricmc.net/v2/versions/loader | jq -r '.[0].version')
             INSTALLER=$(curl -s https://meta.fabricmc.net/v2/versions/installer | jq -r '.[0].version')
             status_bar 50 "Downloading Fabric ${MC_VERSION}..."
-            download_file "https://meta.fabricmc.net/v2/versions/loader/$MC_VERSION/$LOADER/$INSTALLER/server/jar" "server.jar"
+            download_file "https://meta.fabricmc.net/v2/versions/loader/${MC_VERSION}/${LOADER}/${INSTALLER}/server/jar" "server.jar"
             ;;
         6)
             status_bar 30 "Fetching Forge version..."
@@ -138,7 +187,7 @@ if [ ! -f "$MARKER" ]; then
             FORGE_VER=$(echo "$PROMOS" | jq -r --arg v "$MC_VERSION" '.promos["\($v)-recommended"] // .promos["\($v)-latest"]')
             status_bar 50 "Downloading Forge ${MC_VERSION}-${FORGE_VER} installer..."
             download_file "https://maven.minecraftforge.net/net/minecraftforge/forge/${MC_VERSION}-${FORGE_VER}/forge-${MC_VERSION}-${FORGE_VER}-installer.jar" "forge-installer.jar"
-            status_bar 75 "Running Forge Server Installer (may take few minutes)..."
+            status_bar 75 "Running Forge Server Installer..."
             java -jar forge-installer.jar --installServer
             ;;
         7)
@@ -174,7 +223,7 @@ if [ ! -f "$MARKER" ]; then
             java -jar quilt-installer.jar install server "${MC_VERSION}" "${QLOADER}" --install-dir=. --download-server
             ;;
         10)
-            status_bar 30 "Resolving Bedrock Dedicated Server download..."
+            status_bar 30 "Resolving Bedrock Dedicated Server..."
             if [ "$MC_VERSION" = "latest" ]; then
                 BDS_URL=$(curl -s https://www.minecraft.net/en-us/download/server/bedrock | grep -oP 'https://www\.minecraft\.net/bedrockdedicatedserver/bin-linux/bedrock-server-[0-9.]+\.zip' | head -n1)
             else
@@ -204,6 +253,14 @@ if [ ! -f "$MARKER" ]; then
             download_file "$PNX_URL" "server.jar"
             ;;
     esac
+
+    # Validate server.jar for Java-based types
+    if [ "${SERVER_TYPE}" = "1" ] || [ "${SERVER_TYPE}" = "2" ] || [ "${SERVER_TYPE}" = "3" ] || [ "${SERVER_TYPE}" = "4" ] || [ "${SERVER_TYPE}" = "5" ] || [ "${SERVER_TYPE}" = "8" ] || [ "${SERVER_TYPE}" = "12" ]; then
+        if ! unzip -t server.jar >/dev/null 2>&1; then
+            echo -e "${RED}ERROR: server.jar is invalid/corrupt. Aborting.${NC}"
+            exit 1
+        fi
+    fi
 
     printf 'eula=true\n' > eula.txt
     printf 'SERVER_TYPE="%s"\nSERVER_NAME="%s"\nMC_VERSION="%s"\n' "${SERVER_TYPE}" "${SERVER_NAME:-Type_${SERVER_TYPE}}" "${MC_VERSION}" > server.conf
